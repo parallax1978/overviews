@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DraftInput, DraftOutput } from "@/lib/claude";
+import type { AnalysisInput, AnalysisOutput, DraftInput, DraftOutput } from "@/lib/claude";
 import { isCaptureDue } from "@/lib/schedule";
 import type { TrackerStatus } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
 // The database is an in-memory fake of the few query shapes lib/analyze.ts
-// uses for a draft; Claude is a mock. The pure status helpers never touch either.
+// uses; Claude is a mock. The pure status helpers never touch either.
 // ---------------------------------------------------------------------------
 
 type Row = Record<string, unknown>;
@@ -15,6 +15,7 @@ type SingleResult = { data: Row | null; error: QueryError | null };
 
 interface Tables {
   trackers: Row[];
+  snapshots: Row[];
   analyses: Row[];
   drafts: Row[];
   api_log: Row[];
@@ -25,6 +26,7 @@ interface Builder {
   insert(values: Row): Builder;
   update(values: Row): Builder;
   eq(column: string, value: unknown): Builder;
+  neq(column: string, value: unknown): Builder;
   or(filters: string): Builder;
   order(column: string, opts?: { ascending?: boolean }): Builder;
   limit(count: number): Builder;
@@ -41,7 +43,7 @@ function compare(x: unknown, y: unknown): number {
   return (x as number | string) < (y as number | string) ? -1 : 1;
 }
 
-/** Just enough of the supabase query builder for regenerateDraft and the draft route, backed by in-memory rows. */
+/** Just enough of the supabase query builder for lib/analyze.ts and the draft route, backed by in-memory rows. */
 function fakeAdmin(tables: Tables) {
   let nextId = 1;
   return {
@@ -88,6 +90,10 @@ function fakeAdmin(tables: Tables) {
           filters.push((r) => r[column] === value);
           return builder;
         },
+        neq: (column, value) => {
+          filters.push((r) => r[column] !== value);
+          return builder;
+        },
         // PostgREST "col.is.null,col.lt.value": any one of the comma-separated filters.
         or: (spec) => {
           const tests = spec.split(",").map((part) => {
@@ -120,13 +126,17 @@ function fakeAdmin(tables: Tables) {
 const mocks = vi.hoisted(() => ({
   admin: null as unknown,
   writeDraft: vi.fn<(input: DraftInput) => Promise<DraftOutput>>(),
+  analyzeOverviews: vi.fn<(input: AnalysisInput) => Promise<AnalysisOutput>>(),
+  resolveStoredLinks: vi.fn<(opts: { trackerId?: string; budgetMs: number }) => Promise<{ resolved: number }>>(),
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => mocks.admin }));
 vi.mock("@/lib/claude", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/claude")>();
-  return { ...actual, writeDraft: mocks.writeDraft };
+  return { ...actual, writeDraft: mocks.writeDraft, analyzeOverviews: mocks.analyzeOverviews };
 });
+// Looking up Google's links is covered by tests/stored-links.test.ts.
+vi.mock("@/lib/stored-links", () => ({ resolveStoredLinks: mocks.resolveStoredLinks }));
 // The draft route: a signed-in user whose RLS client reads the same fake rows.
 vi.mock("@/lib/auth", () => ({ getUser: async () => ({ id: "user-1", email: null }) }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => mocks.admin }));
@@ -136,8 +146,15 @@ vi.mock("@/lib/billing", async (importOriginal) => {
   return { ...actual, chargeForDraft: async () => ({ credits: 0, refund: async () => {} }) };
 });
 
-const { DraftInProgressError, STALE_DRAFT_MS, isDraftWriting, regenerateDraft, restingStatus, statusAfterAnalysis } =
-  await import("@/lib/analyze");
+const {
+  DraftInProgressError,
+  STALE_DRAFT_MS,
+  isDraftWriting,
+  regenerateDraft,
+  restingStatus,
+  runAnalysis,
+  statusAfterAnalysis,
+} = await import("@/lib/analyze");
 const { POST: postDraft } = await import("@/app/api/trackers/[id]/draft/route");
 
 const TRACKER_ID = "tracker-1";
@@ -172,6 +189,7 @@ function seed(analysis: Row = {}): Tables {
         ...analysis,
       },
     ],
+    snapshots: [],
     drafts: [],
     api_log: [],
   };
@@ -208,6 +226,8 @@ function slowWrite(): { called: Promise<void>; finish: () => void } {
 
 beforeEach(() => {
   mocks.writeDraft.mockReset();
+  mocks.analyzeOverviews.mockReset();
+  mocks.resolveStoredLinks.mockReset();
 });
 
 // ---------------------------------------------------------------------------
@@ -262,6 +282,79 @@ describe("isDraftWriting", () => {
     expect(isDraftWriting({ draft_started_at: new Date(now - STALE_DRAFT_MS + 1000).toISOString() }, now)).toBe(true);
     expect(isDraftWriting({ draft_started_at: new Date(now - STALE_DRAFT_MS).toISOString() }, now)).toBe(false);
     expect(isDraftWriting({ draft_started_at: "not a date" }, now)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// runAnalysis: a report counts and opens the pages Google cited, so Google's
+// redirect links have to lead to those pages before it starts.
+// ---------------------------------------------------------------------------
+
+describe("runAnalysis with redirect links left", () => {
+  const GOTO = "https://google.com/goto?url=CAEStoken";
+  const PAGE = "https://www.angi.com/articles/movers";
+  const cite = (url: string, domain: string) => [
+    { url, domain, title: "Movers", snippet: null, source: null, element_index: 0 },
+  ];
+
+  function seedReady(open: number): Tables {
+    const tables = seed();
+    tables.analyses = [];
+    Object.assign(tables.trackers[0], { status: "ready", location_name: "United States", language_code: "en" });
+    tables.snapshots = [
+      {
+        id: "s7-1",
+        tracker_id: TRACKER_ID,
+        day_number: 7,
+        sample: 1,
+        captured_at: "2026-12-19T06:00:00.000Z",
+        has_overview: true,
+        overview_text: "Angi compares movers.",
+        overview_markdown: null,
+        references: open ? cite(GOTO, "google.com") : cite(PAGE, "angi.com"),
+        inline_links: [],
+        links_unresolved: open,
+      },
+    ];
+    mocks.admin = fakeAdmin(tables);
+    mocks.analyzeOverviews.mockResolvedValue({
+      patterns: {},
+      citation_research: [],
+      blueprint: {},
+      summary_md: "",
+      usage: { input_tokens: 1, output_tokens: 1 },
+      model: "claude-opus-5-5",
+    } as unknown as AnalysisOutput);
+    return tables;
+  }
+  const citedInReport = () => mocks.analyzeOverviews.mock.calls[0][0].snapshots[0].references[0].url;
+
+  it("finishes them first, so the report is built from the real pages", async () => {
+    const tables = seedReady(1);
+    mocks.resolveStoredLinks.mockImplementation(async () => {
+      Object.assign(tables.snapshots[0], { references: cite(PAGE, "angi.com"), links_unresolved: 0 });
+      return { resolved: 1 };
+    });
+    await expect(runAnalysis(TRACKER_ID)).resolves.toMatchObject({ status: "done" });
+    expect(mocks.resolveStoredLinks).toHaveBeenCalledWith(expect.objectContaining({ trackerId: TRACKER_ID }));
+    expect(citedInReport()).toBe(PAGE);
+  });
+
+  it("still builds the report when Google can't be reached", async () => {
+    const tables = seedReady(1);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.resolveStoredLinks.mockRejectedValue(new Error("offline"));
+    await expect(runAnalysis(TRACKER_ID)).resolves.toMatchObject({ status: "done" });
+    expect(citedInReport()).toBe(GOTO);
+    expect(tables.trackers[0].status).toBe("analyzed");
+    logged.mockRestore();
+  });
+
+  it("asks Google nothing when every link already leads to its page", async () => {
+    seedReady(0);
+    await runAnalysis(TRACKER_ID);
+    expect(mocks.resolveStoredLinks).not.toHaveBeenCalled();
+    expect(citedInReport()).toBe(PAGE);
   });
 });
 
