@@ -9,8 +9,10 @@
  * Since 16 December 2026 Google answers only about two of these lookups in
  * quick succession from our servers and refuses the rest for a few seconds.
  * So every lookup in this process goes through one line, two at a time. It runs
- * without pauses until Google refuses, then keeps a gap that grows until Google
- * stops refusing; refused links go again until the caller's time budget runs
+ * without pauses until Google refuses. Then it tries again after a short wait,
+ * remembers the gap that got through, and shaves a little off while Google
+ * keeps answering, so it stays close to the pace Google allows (a pair every
+ * few seconds). Refused links go again until the caller's time budget runs
  * out. lib/stored-links.ts finishes what a capture had no time for.
  */
 import { isGoogleHost, isGoogleRedirect } from "@/lib/google-links";
@@ -24,9 +26,15 @@ const MAX_HOPS = 4;
 const HOP_TIMEOUT_MS = 5_000;
 /** Lookups Google answers in one go. */
 const BURST = 2;
-/** Gap between bursts once Google refuses: starts here, doubles while a whole burst is refused, up to the maximum. */
-const FIRST_GAP_MS = 2_000;
+/** Wait after the very first refusal, before any working gap is known. */
+const FIRST_RETRY_MS = 2_000;
+/** Wait after a refusal once a gap is known: a quarter of it, at least this long. */
+const MIN_RETRY_MS = 1_000;
+/** Each further refusal in a row waits this much longer, up to the maximum. */
+const RETRY_GROWTH = 1.5;
 const MAX_GAP_MS = 10_000;
+/** How much of the gap is kept after a burst that went straight through. */
+const GAP_EASE = 0.95;
 /** With no refusal for this long, go back to no gap: the limit may be gone. */
 const FORGET_REFUSALS_MS = 5 * 60_000;
 /** Times one link is asked for within a single call before it is left for later. */
@@ -129,14 +137,46 @@ export async function resolveGoogleRedirect(url: string, fetchImpl: FetchLike = 
  * The line every lookup in this process waits in: samples are captured in
  * parallel, but to Google they all come from one address.
  */
-const line = { tail: Promise.resolve() as Promise<void>, notBefore: 0, gap: 0, refusedAt: Number.NEGATIVE_INFINITY };
+const line = {
+  tail: Promise.resolve() as Promise<void>,
+  /** No lookup before this moment. */
+  notBefore: 0,
+  /** Time between served bursts that Google accepts; 0 while it hasn't refused anything. */
+  gap: 0,
+  /** Bursts refused since the last one served, and the waits set after them (not the time nobody was asking). */
+  refusedInARow: 0,
+  waitedOut: 0,
+  refusedAt: Number.NEGATIVE_INFINITY,
+};
 
-/** Forgets earlier refusals. For tests. */
+/** Back to no gap, as if Google had never refused. */
 export function resetLookupLine(): void {
-  line.tail = Promise.resolve();
-  line.notBefore = 0;
-  line.gap = 0;
-  line.refusedAt = Number.NEGATIVE_INFINITY;
+  Object.assign(line, { notBefore: 0, gap: 0, refusedInARow: 0, waitedOut: 0, refusedAt: Number.NEGATIVE_INFINITY });
+}
+
+function forgetOldRefusals(now: number): void {
+  if (now - line.refusedAt > FORGET_REFUSALS_MS && now >= line.notBefore) resetLookupLine();
+}
+
+/** Sets when the next burst may go, from how many of the last one's lookups Google refused. */
+function pace(now: number, refusals: number, burst: number, askedToWaitMs: number): void {
+  let wait: number;
+  if (refusals > 0) line.refusedAt = now;
+  if (refusals > 0 && refusals === burst) {
+    const first = line.gap > 0 ? Math.max(line.gap / 4, MIN_RETRY_MS) : FIRST_RETRY_MS;
+    wait = Math.max(Math.min(first * RETRY_GROWTH ** line.refusedInARow, MAX_GAP_MS), askedToWaitMs);
+    line.refusedInARow += 1;
+    line.waitedOut += wait;
+  } else {
+    // Served after waiting out refusals: that total is the gap Google accepts.
+    if (line.refusedInARow > 0) line.gap = Math.min(line.gap + line.waitedOut, MAX_GAP_MS);
+    else if (refusals === 0) line.gap *= GAP_EASE;
+    else line.gap = Math.max(line.gap, FIRST_RETRY_MS);
+    line.refusedInARow = 0;
+    line.waitedOut = 0;
+    wait = Math.max(line.gap, askedToWaitMs);
+  }
+  line.notBefore = now + wait;
 }
 
 async function takeTurn(): Promise<() => void> {
@@ -170,42 +210,41 @@ export async function lookUpRedirects(urls: string[], budgetMs: number, deps: Lo
   const tries = new Map<string, number>();
   const queue = [...new Set(urls)];
 
+  const askNext = async () => {
+    const batch = queue.splice(0, BURST);
+    const results = await Promise.all(batch.map((url) => lookUpRedirect(url, deps.fetchImpl)));
+    let refusals = 0;
+    let askedToWait = 0;
+    results.forEach((result, i) => {
+      const url = batch[i];
+      if (result.page !== null) {
+        pages.set(url, result.page);
+        return;
+      }
+      answers.set(result.answer, (answers.get(result.answer) ?? 0) + 1);
+      if (!result.refused) return;
+      refusals += 1;
+      askedToWait = Math.max(askedToWait, result.retryAfterMs ?? 0);
+      const tried = (tries.get(url) ?? 0) + 1;
+      tries.set(url, tried);
+      if (tried < MAX_TRIES) queue.push(url);
+    });
+    pace(now(), refusals, batch.length, askedToWait);
+  };
+
   while (queue.length > 0) {
     const release = await takeTurn();
+    let wait = 0;
     try {
-      if (now() - line.refusedAt > FORGET_REFUSALS_MS) line.gap = 0;
-      const wait = Math.max(0, line.notBefore - now());
+      forgetOldRefusals(now());
+      wait = Math.max(0, line.notBefore - now());
       if (now() + wait >= deadline) break;
-      if (wait > 0) await sleep(wait);
-
-      const batch = queue.splice(0, BURST);
-      const results = await Promise.all(batch.map((url) => lookUpRedirect(url, deps.fetchImpl)));
-      let refusals = 0;
-      let askedToWait = 0;
-      results.forEach((result, i) => {
-        const url = batch[i];
-        if (result.page !== null) {
-          pages.set(url, result.page);
-          return;
-        }
-        answers.set(result.answer, (answers.get(result.answer) ?? 0) + 1);
-        if (!result.refused) return;
-        refusals += 1;
-        askedToWait = Math.max(askedToWait, result.retryAfterMs ?? 0);
-        const tried = (tries.get(url) ?? 0) + 1;
-        tries.set(url, tried);
-        if (tried < MAX_TRIES) queue.push(url);
-      });
-
-      if (refusals > 0) {
-        line.refusedAt = now();
-        // Part of the burst got through: the pace is about right. None of it did: too fast, slow down.
-        line.gap = refusals < batch.length ? Math.max(line.gap, FIRST_GAP_MS) : Math.min(Math.max(line.gap * 2, FIRST_GAP_MS), MAX_GAP_MS);
-      }
-      line.notBefore = now() + Math.max(line.gap, askedToWait);
+      if (wait === 0) await askNext();
     } finally {
       release();
     }
+    // Wait outside the line, so a caller with little time is never stuck behind one with a lot.
+    if (wait > 0) await sleep(wait);
   }
   return { pages, answers };
 }

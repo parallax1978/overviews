@@ -50,7 +50,7 @@ const STUCK_ANALYSES_PER_RUN = 50;
 /** Time a capture itself spends resolving a sample's redirect links; lib/stored-links.ts finishes the rest. */
 const INLINE_LINKS_BUDGET_MS = 4_000;
 /** The daily job ends by finishing those links: at most this long, and never past the function's safe time. */
-const FINISH_LINKS_BUDGET_MS = 240_000;
+const FINISH_LINKS_BUDGET_MS = 480_000;
 const RUN_SAFE_MS = 740_000;
 
 export interface CaptureRunSummary {

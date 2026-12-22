@@ -86,8 +86,13 @@ function toAnalysisSnapshot(s: Snapshot): AnalysisSnapshotInput {
   };
 }
 
-/** Time a report may spend finishing the keyword's redirect links before it reads the cited pages. */
-const LINKS_BEFORE_REPORT_MS = 60_000;
+/**
+ * Time a report may spend finishing the keyword's redirect links before it
+ * reads the cited pages. The most seen in one keyword-day is 32 links, at two
+ * to three seconds each; a report itself has taken up to 510 seconds of the
+ * function's 800.
+ */
+const LINKS_BEFORE_REPORT_MS = 100_000;
 
 /**
  * The snapshots a report is built from, with any Google redirect links still

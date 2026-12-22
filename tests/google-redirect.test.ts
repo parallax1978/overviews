@@ -15,10 +15,29 @@ const GOTO_A = "https://google.com/goto?url=CAESbAHEIkXXtokenA";
 const GOTO_B = "https://google.com/goto?url=CAESbAHEIkXXtokenB";
 const GOTO_DEAD = "https://google.com/goto?url=CAESdead";
 
-/** A clock that only moves when something sleeps, so waiting costs the tests nothing. */
+/**
+ * A clock that jumps to the next moment something is waiting for, so waiting
+ * costs the tests nothing. Several sleepers wait at the same time, as in life.
+ */
 function fakeClock() {
   let time = 1_000_000;
-  return { now: () => time, sleep: async (ms: number) => void (time += ms) };
+  const waiting: { at: number; wake: () => void }[] = [];
+  const wakeNext = () => {
+    waiting.sort((a, b) => a.at - b.at);
+    const next = waiting.shift();
+    if (!next) return;
+    time = Math.max(time, next.at);
+    next.wake();
+  };
+  return {
+    now: () => time,
+    pass: (ms: number) => void (time += ms),
+    sleep: (ms: number) =>
+      new Promise<void>((wake) => {
+        waiting.push({ at: time + ms, wake });
+        setImmediate(wakeNext);
+      }),
+  };
 }
 
 /** Google's real chain, as seen in November 2026: google.com 301 -> www.google.com 302 -> the page. */
@@ -181,11 +200,48 @@ describe("lookUpRedirects under Google's limit", () => {
     expect(clock.now() - started).toBeLessThanOrEqual(4_000);
   });
 
+  it("doesn't take the time nobody was asking for the pace Google wants", async () => {
+    const clock = fakeClock();
+    const fetchImpl = limitedGoogle(clock);
+    // A capture runs out of time right after a refusal; the rest is looked up a minute later.
+    await lookUpRedirects(manyLinks(4, "capture"), 1_500, { fetchImpl, ...clock });
+    clock.pass(60_000);
+    const started = clock.now();
+    const { pages } = await lookUpRedirects(manyLinks(10, "later"), 90_000, { fetchImpl, ...clock });
+    expect(pages.size).toBe(10);
+    expect(clock.now() - started).toBeLessThan(20_000);
+  });
+
+  it("never holds up a caller with little time behind one with a lot", async () => {
+    const clock = fakeClock();
+    const started = clock.now();
+    const fetchImpl = async () => new Response(null, { status: 429, headers: { "retry-after": "120" } });
+    // A capture comes in just as the daily job settles down to wait two minutes.
+    let capture: Promise<number> | null = null;
+    const sleep = (ms: number) => {
+      capture ??= lookUpRedirects(manyLinks(2, "capture"), 4_000, { fetchImpl, ...clock }).then(() => clock.now() - started);
+      return clock.sleep(ms);
+    };
+    await lookUpRedirects(manyLinks(6, "job"), 400_000, { fetchImpl, now: clock.now, sleep });
+    expect(await capture).toBeLessThanOrEqual(4_000);
+  });
+
   it("still resolves everything when Google's window is much longer than expected", async () => {
     const clock = fakeClock();
     const fetchImpl = limitedGoogle(clock, { everyMs: 9_000 });
     const { pages } = await lookUpRedirects(manyLinks(12), 120_000, { fetchImpl, ...clock });
     expect(pages.size).toBe(12);
+  });
+
+  it.each([2_500, 4_000, 7_000])("keeps close to the pace Google allows (a pair every %i ms)", async (everyMs) => {
+    const clock = fakeClock();
+    const started = clock.now();
+    const { pages, answers } = await lookUpRedirects(manyLinks(120), 20 * 60_000, { fetchImpl: limitedGoogle(clock, { everyMs }), ...clock });
+    expect(pages.size).toBe(120);
+    const fastestPossible = (120 / 2 - 1) * everyMs;
+    expect(clock.now() - started).toBeLessThan(fastestPossible * 1.6);
+    // And without hammering: well under one refused lookup for each answered one.
+    expect(answers.get("429")).toBeLessThan(100);
   });
 
   it("leaves one link Google keeps refusing without holding up the others", async () => {
