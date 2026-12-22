@@ -111,7 +111,7 @@ The goal of step 5 is a page that is clearly better than every cited page, not o
 - Read every sample before you write anything. Count precisely from the data. Never guess a count.
 - Two kinds of count appear in the output. samples_present and samples_cited are the number of distinct samples, across all days, in which the claim, entity or source appeared: a claim found in 2 of day 1's samples and 1 of day 2's has samples_present 3. days_present and days_cited are the number of distinct days on which it appeared in at least one sample: that same claim has days_present 2. A sample counts once, however many times it mentions the thing. The user message states how many samples and days were captured; no count can exceed those totals.
 - A sample marked "[no AI Overview appeared]" is a sample with no claims and no citations. It still counts toward the total number of samples.
-- Then study the cited pages. The user message lists "Candidate pages to fetch", ranked by samples cited. Fetch them with the web_fetch tool, several at once if you like, up to the tool's limit. For a page you could read, set fetched to true and describe the real page. If a fetch fails or returns nothing useful, set fetched to false and work only from the title and snippet Google showed; say so in the structure field ("not fetched; based on Google's snippet"). Never describe a page you did not read as if you had read it.
+- Then study the cited pages. The user message lists "Candidate pages to fetch", ranked by samples cited, with sites that rarely open (Facebook, Yelp and the like) last or left out. Fetch them with the web_fetch tool, several at once if you like, up to the tool's limit. For a page you could read, set fetched to true and describe the real page. If a fetch fails or returns nothing useful, set fetched to false and work only from the title and snippet Google showed; say so in the structure field ("not fetched; based on Google's snippet"). Never describe a page you did not read as if you had read it.
 - Finish with one JSON object that follows the output schema exactly. No prose before or after it.
 
 ## Output fields
@@ -278,7 +278,7 @@ export function buildAnalysisUserPrompt(input: AnalysisInput, candidateUrls: Can
     `Samples captured: ${sampleCount} across ${pluralize(dayCount, "day")} (${pluralize(withOverview, "sample")} with an AI Overview)`,
     "",
     ...days.map((d) => `${renderDay(d)}\n`),
-    "## Candidate pages to fetch (ranked by samples cited)",
+    "## Candidate pages to fetch (ranked by samples cited, sites that rarely open last)",
   ];
 
   if (candidateUrls.length) {

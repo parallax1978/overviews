@@ -147,4 +147,18 @@ describe("rankCandidateUrls", () => {
     ]);
     expect(ranked.map((c) => c.url)).toEqual(["https://a.com/x"]);
   });
+
+  it("reads pages that open before sites that never do, however often those are cited", () => {
+    const yelp = "https://m.yelp.com/search?find_desc=Window+Glass+Repair";
+    const facebook = "https://www.facebook.com/groups/1/posts/2";
+    const pages = [ref(yelp, "m.yelp.com"), ref(facebook, "facebook.com"), ref("https://a.com/x", "a.com")];
+    const snap = (day: number, refs: OverviewReference[]) =>
+      ({ day_number: day, sample: 1, has_overview: true, references: refs }) as unknown as AnalysisSnapshotInput;
+    const snapshots = [snap(1, pages), snap(2, [pages[0], pages[1]]), snap(3, [pages[0], ref("https://b.com/y", "b.com")])];
+    expect(rankCandidateUrls(snapshots).map((c) => c.domain)).toEqual(["a.com", "b.com", "m.yelp.com", "facebook.com"]);
+    expect(rankCandidateUrls(snapshots, 2).map((c) => c.domain)).toEqual(["a.com", "b.com"]);
+    // A site that merely ends the same way is not one of them.
+    const lookalike = snap(1, [ref("https://notyelp.com/z", "notyelp.com"), ref(yelp, "m.yelp.com")]);
+    expect(rankCandidateUrls([lookalike, snap(2, [pages[0]])])[0].domain).toBe("notyelp.com");
+  });
 });

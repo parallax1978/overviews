@@ -11,7 +11,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { serverEnv } from "@/lib/env";
 import { isGoogleListing } from "@/lib/google-links";
-import { domainFromUrl, pluralize } from "@/lib/utils";
+import { domainFromUrl, domainMatches, pluralize } from "@/lib/utils";
 import {
   ANALYSIS_SYSTEM_PROMPT,
   buildAnalysisUserPrompt,
@@ -217,9 +217,20 @@ export interface AnalysisHooks {
 // ---------------------------------------------------------------------------
 
 /**
- * Every cited URL ranked by the number of distinct samples it was cited in,
- * then by distinct days (ties keep first-seen order), top `limit`. Each
- * snapshot is one sample and counts once, however many times it cites the URL.
+ * Sites that turn automated readers away or want a login: reports tried 19 of
+ * their pages up to December 2026 and could read none. (YouTube sometimes works.)
+ */
+const CLOSED_SITES = ["facebook.com", "instagram.com", "nextdoor.com", "quora.com", "reddit.com", "yelp.com"];
+
+function isClosedSite(domain: string): boolean {
+  return CLOSED_SITES.some((site) => domainMatches(domain, site));
+}
+
+/**
+ * The cited pages a report tries to read: ranked by the number of distinct
+ * samples each was cited in, then by distinct days (ties keep first-seen
+ * order), with sites that never open at the back, top `limit`. Each snapshot
+ * is one sample and counts once, however many times it cites the URL.
  */
 export function rankCandidateUrls(
   snapshots: AnalysisSnapshotInput[],
@@ -251,7 +262,12 @@ export function rankCandidateUrls(
   }
   return [...byUrl.values()]
     .map(({ samples, days, ...rest }) => ({ ...rest, samples_cited: samples.size, days_cited: days.size }))
-    .sort((a, b) => b.samples_cited - a.samples_cited || b.days_cited - a.days_cited)
+    .sort(
+      (a, b) =>
+        Number(isClosedSite(a.domain)) - Number(isClosedSite(b.domain)) ||
+        b.samples_cited - a.samples_cited ||
+        b.days_cited - a.days_cited,
+    )
     .slice(0, limit);
 }
 
