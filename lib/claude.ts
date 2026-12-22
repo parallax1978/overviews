@@ -29,6 +29,13 @@ export type { AnalysisInput, AnalysisSnapshotInput, CandidateUrl, DraftInput } f
 export const CLAUDE_MODEL = "claude-opus-5-5";
 /** How many of the most-cited pages the analysis call is asked to fetch. */
 export const MAX_FETCH_CANDIDATES = 8;
+/**
+ * Page reads one report may use. Claude reads pages from code it writes, and going one read over the
+ * limit throws away everything that code was reading. A limit equal to the list left no room for a
+ * slip, and reports lost pages they could have read. This allows every listed page twice, the user's
+ * own site, and a few more. Reads are free; the prompt keeps Claude to the list.
+ */
+export const REPORT_PAGE_READS = 20;
 
 /** How many web searches and page fetches a researched draft may spend on its figures. */
 export const DRAFT_MAX_SEARCHES = 10;
@@ -522,7 +529,7 @@ export async function analyzeOverviews(input: AnalysisInput, hooks: AnalysisHook
     maxTokens: ANALYSIS_MAX_TOKENS,
     effort: hooks.effort ?? REPORT_EFFORT,
     credentials: hooks.credentials,
-    tools: [webFetchTool({ maxUses: MAX_FETCH_CANDIDATES, maxContentTokens: 12000 })],
+    tools: [webFetchTool({ maxUses: REPORT_PAGE_READS, maxContentTokens: 12000 })],
     onBlockStart: (block) => {
       if (block.type === "server_tool_use") void report(1);
       else if (block.type === "text") void report(2);

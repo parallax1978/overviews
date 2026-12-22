@@ -1,11 +1,13 @@
-import type Anthropic from "@anthropic-ai/sdk";
-import { describe, expect, it } from "vitest";
+import Anthropic from "@anthropic-ai/sdk";
+import { describe, expect, it, vi } from "vitest";
 import {
   AnalysisSchema,
+  analyzeOverviews,
   DraftSchema,
   extractSourcesFromMarkdown,
   finalText,
   jsonObjectIn,
+  MAX_FETCH_CANDIDATES,
   rankCandidateUrls,
 } from "@/lib/claude";
 import {
@@ -518,5 +520,32 @@ describe("extractSourcesFromMarkdown", () => {
   it("falls back to the distinct inline links when there is no Sources section", () => {
     const md = "Fact ([A](https://a.com/1)). Again ([A](https://a.com/1)). Other ([B](https://b.com/2)).";
     expect(extractSourcesFromMarkdown(md).map((s) => s.url)).toEqual(["https://a.com/1", "https://b.com/2"]);
+  });
+});
+
+describe("page reads for a report", () => {
+  it("leaves room to read every listed page again, and the user's own site", async () => {
+    const stream = vi.spyOn(Anthropic.Beta.Messages.prototype, "stream").mockImplementation(() => {
+      throw new Error("stop before the call");
+    });
+    const report = analyzeOverviews(
+      {
+        keyword: "best form builder",
+        locationName: "United States",
+        languageCode: "en",
+        snapshots: [sample(1, 0, [ref("https://zapier.com/best")])],
+        targetDomain: "example.com",
+        userEdge: null,
+        competitorPolicy: "avoid",
+      },
+      { credentials: { apiKey: "test-key", workspaceId: null } },
+    );
+    await expect(report).rejects.toThrow("stop before the call");
+
+    const { tools } = stream.mock.calls[0][0];
+    stream.mockRestore();
+    const reader = tools?.find((tool) => "name" in tool && tool.name === "web_fetch") as { max_uses: number };
+    // One read over the limit loses the whole batch, so the limit must not equal the list.
+    expect(reader.max_uses).toBeGreaterThan(MAX_FETCH_CANDIDATES * 2);
   });
 });
