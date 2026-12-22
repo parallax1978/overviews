@@ -221,12 +221,15 @@ vi.mock("@/lib/dataforseo", async (importOriginal) => {
 // Billing is covered by tests/billing.test.ts: here every keyword runs on the
 // app's keys for a staff account, so plans and credits never get in the way.
 // Redirect links are resolved by lib/google-redirect.ts (tests/google-redirect.test.ts); keep links as they are here.
+const mocksLinks = vi.hoisted(() => ({ resolveStoredLinks: vi.fn(async () => ({ samples: 0, found: 0, resolved: 0 })) }));
+vi.mock("@/lib/stored-links", () => ({ resolveStoredLinks: mocksLinks.resolveStoredLinks, linkLookupLog: vi.fn() }));
 vi.mock("@/lib/google-redirect", () => ({
   resolveOverviewLinks: async (o: { references: unknown[]; inlineLinks: unknown[]; markdown: string | null }) => ({
     ...o,
     found: 0,
     resolved: 0,
     destinations: new Map(),
+    answers: new Map(),
   }),
 }));
 vi.mock("@/lib/own-keys", () => ({
@@ -633,6 +636,7 @@ describe("runDueCaptures pending reports", () => {
       analysisFailed: [],
       skipped: [],
       refunded: [],
+      links: { found: 0, resolved: 0 },
     });
   });
 

@@ -6,6 +6,7 @@ import { Markdown } from "@/components/ui/markdown";
 import { NumberBadge } from "@/components/ui/number-badge";
 import { aggregateCitations, type CitationRow } from "@/lib/citations";
 import type { Snapshot, Tracker } from "@/lib/types";
+import { citationSite } from "@/lib/google-links";
 import { domainFromUrl, domainMatches, pluralize } from "@/lib/utils";
 
 export interface TimelineProps {
@@ -132,7 +133,7 @@ function DayCard({ day, targetDomain }: { day: Day; targetDomain: string | null 
               <ul className="mt-1.5 space-y-1 text-ink-muted">
                 {diff.removed_refs.map((url) => (
                   <li key={url} className="truncate">
-                    <span className="font-semibold text-ink">{domainFromUrl(url)}</span>{" "}
+                    <span className="font-semibold text-ink">{citationSite({ url, domain: domainFromUrl(url) })}</span>{" "}
                     <span className="text-xs">{url}</span>
                   </li>
                 ))}
@@ -222,7 +223,7 @@ function SourceLink({
     >
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-ink">{source.domain}</span>
+          <span className="font-semibold text-ink">{source.site}</span>
           <Chip tone="neutral">
             in {source.samples_cited} of {pluralize(totalSamples, "sample")}
           </Chip>

@@ -17,7 +17,10 @@ The full product plan is in `PLAN.md`. Read it before changing product behavior.
   Schema: `supabase/migrations/0001_init.sql`. Types: `lib/types.ts`.
   Clients: `lib/supabase/server.ts` (user, RLS), `lib/supabase/client.ts` (browser),
   `lib/supabase/admin.ts` (service role, server only, bypasses RLS).
-- DataForSEO SERP API for AI Overview capture: `lib/dataforseo.ts`.
+- DataForSEO SERP API for AI Overview capture: `lib/dataforseo.ts`. Google cites some pages as
+  `google.com/goto?url=<token>` redirects and limits how fast they can be resolved: `lib/google-redirect.ts`
+  paces the lookups, `lib/stored-links.ts` finishes what a capture had no time for
+  (`snapshots.links_unresolved`), and `citationSite` in `lib/google-links.ts` names sources on screen.
 - Anthropic SDK (`claude-opus-5-5`) for analysis and writing: `lib/claude.ts`.
 - Billing: plans and credit prices in `lib/plans.ts` (pure); credits, refunds and the daily spend
   ceiling in `lib/billing.ts` (atomic SQL functions from `0006_billing.sql`, service role only);

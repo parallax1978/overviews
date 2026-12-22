@@ -14,8 +14,9 @@ import { NewKeywordForm, type PaymentChoice } from "./new-keyword-form";
 
 export const metadata: Metadata = { title: "New keyword" };
 
-// The day-1 capture runs inside the form action: SAMPLES_PER_DAY DataForSEO requests, with retries.
-export const maxDuration = 120;
+// The day-1 capture runs inside the form action: SAMPLES_PER_DAY DataForSEO requests, with retries (up to
+// about 2 minutes), then the background work that finishes its citation links (up to 90 seconds more).
+export const maxDuration = 300;
 
 /** Shown instead of the form when neither plan credits nor the user's own keys can pay for a keyword. */
 function HowToPay({ account }: { account: Account }) {

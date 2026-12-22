@@ -6,6 +6,7 @@
  * samples cited a source; distinct days is the secondary number.
  * No IO here; the page passes in the snapshots it already loaded.
  */
+import { citationSite } from "@/lib/google-links";
 import type { Snapshot } from "@/lib/types";
 import { domainFromUrl } from "@/lib/utils";
 
@@ -16,6 +17,8 @@ export type CitationSnapshot = Pick<Snapshot, "day_number" | "sample" | "referen
 export interface CitationRow {
   url: string;
   domain: string;
+  /** What to call it on screen: the domain, or "Google business listing" and the like (citationSite). */
+  site: string;
   title: string | null;
   /** The snippet Google showed for it (first one seen). */
   snippet: string | null;
@@ -86,6 +89,7 @@ export function aggregateCitations(snapshots: CitationSnapshot[]): CitationRow[]
           row: {
             url: ref.url,
             domain: cleanDomain(ref.domain, ref.url),
+            site: citationSite({ url: ref.url, domain: cleanDomain(ref.domain, ref.url), source: ref.source }),
             title: ref.title ?? null,
             snippet: ref.snippet ?? null,
             samples_cited: 0,

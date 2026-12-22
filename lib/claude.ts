@@ -10,6 +10,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { serverEnv } from "@/lib/env";
+import { isGoogleListing } from "@/lib/google-links";
 import { domainFromUrl, pluralize } from "@/lib/utils";
 import {
   ANALYSIS_SYSTEM_PROMPT,
@@ -228,7 +229,8 @@ export function rankCandidateUrls(
   for (const [index, snap] of snapshots.entries()) {
     if (!snap.has_overview) continue;
     for (const ref of snap.references ?? []) {
-      if (!ref.url) continue;
+      // Google's own business listings can't be opened: don't spend one of the few reads on them.
+      if (!ref.url || isGoogleListing(ref.url)) continue;
       let entry = byUrl.get(ref.url);
       if (!entry) {
         entry = {

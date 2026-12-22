@@ -96,6 +96,8 @@ export interface Snapshot {
   /** Day-level change versus the previous day; stored on the day's first sample only, null on the others. */
   diff: SnapshotDiff | null;
   cost_usd: number;
+  /** Google redirect links in this sample not resolved to their page yet (lib/stored-links.ts finishes them). */
+  links_unresolved?: number;
 }
 
 /** Output of the first Claude call (patterns + citation teardown + page blueprint). */

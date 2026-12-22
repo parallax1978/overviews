@@ -16,6 +16,7 @@ import {
   type AnalysisSnapshotInput,
 } from "@/lib/claude";
 import { anthropicCredentialsFor } from "@/lib/own-keys";
+import { resolveStoredLinks } from "@/lib/stored-links";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Analysis, ApiLogInsert, Draft, DraftMode, Snapshot, Tracker, TrackerStatus } from "@/lib/types";
 
@@ -83,6 +84,25 @@ function toAnalysisSnapshot(s: Snapshot): AnalysisSnapshotInput {
     references: s.references ?? [],
     inline_links: s.inline_links ?? [],
   };
+}
+
+/** Time a report may spend finishing the keyword's redirect links before it reads the cited pages. */
+const LINKS_BEFORE_REPORT_MS = 60_000;
+
+/**
+ * The snapshots a report is built from, with any Google redirect links still
+ * open resolved first: the report counts citations by address and opens the
+ * most cited pages. Best effort: on a failure it works with what is stored.
+ */
+async function withResolvedLinks(admin: Admin, trackerId: string, snapshots: Snapshot[]): Promise<Snapshot[]> {
+  if (!snapshots.some((s) => (s.links_unresolved ?? 0) > 0)) return snapshots;
+  try {
+    const { resolved } = await resolveStoredLinks({ trackerId, budgetMs: LINKS_BEFORE_REPORT_MS });
+    return resolved > 0 ? await loadSnapshots(admin, trackerId) : snapshots;
+  } catch (err) {
+    console.error("finishing links before the report failed", trackerId, errorMessage(err));
+    return snapshots;
+  }
 }
 
 /** Number of distinct captured days among the snapshots (each day holds several samples). */
@@ -212,7 +232,7 @@ export async function runAnalysis(trackerId: string): Promise<Analysis> {
         keyword: tracker.keyword,
         locationName: tracker.location_name,
         languageCode: tracker.language_code,
-        snapshots: snapshots.map(toAnalysisSnapshot),
+        snapshots: (await withResolvedLinks(admin, trackerId, snapshots)).map(toAnalysisSnapshot),
         targetDomain: tracker.target_domain,
         userEdge: tracker.user_edge,
         competitorPolicy: tracker.competitor_policy ?? "avoid",

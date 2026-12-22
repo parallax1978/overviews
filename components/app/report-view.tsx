@@ -11,6 +11,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { AnalyzeButton } from "@/components/app/analyze-button";
+import { citationSite } from "@/lib/google-links";
 import { CREDIT_COSTS, creditsLabel, NO_OVERVIEW_REFUND } from "@/lib/plans";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
@@ -355,7 +356,7 @@ export function ReportBody({
               <li key={index} className="flex items-start gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-ink">{source.domain}</span>
+                    <span className="font-semibold text-ink">{citationSite(source)}</span>
                     <SeenIn
                       samples={samplesOr(source.samples_cited, source.days_cited)}
                       totalSamples={totalSamples}
@@ -371,7 +372,7 @@ export function ReportBody({
                     href={source.url}
                     target="_blank"
                     rel="nofollow noreferrer noopener"
-                    aria-label={`Open ${source.domain}`}
+                    aria-label={`Open ${citationSite(source)}`}
                     className="text-ink-soft hover:text-brand"
                   >
                     <ExternalLink className="h-4 w-4" aria-hidden="true" />
@@ -408,7 +409,7 @@ export function ReportBody({
                     rel="nofollow noreferrer noopener"
                     className="inline-flex items-center gap-1 font-semibold text-ink hover:text-brand"
                   >
-                    {item.domain}
+                    {citationSite(item)}
                     <ExternalLink className="h-3.5 w-3.5 text-ink-soft" aria-hidden="true" />
                   </a>
                   <Chip tone="neutral">

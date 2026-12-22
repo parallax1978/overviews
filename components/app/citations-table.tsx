@@ -69,7 +69,7 @@ export function CitationsTable({ rows, totalSamples, totalDays, targetDomain }: 
                   <tr key={row.url} className={cn(yours && "bg-brand-faint")}>
                     <td className="max-w-md px-4 py-3 align-top">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-ink">{row.domain}</span>
+                        <span className="font-semibold text-ink">{row.site}</span>
                         {yours ? <Chip tone="brand">Your site</Chip> : null}
                       </div>
                       <a

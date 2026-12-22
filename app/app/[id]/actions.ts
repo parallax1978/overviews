@@ -2,12 +2,14 @@
 
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { restingStatus } from "@/lib/analyze";
 import { requireUser } from "@/lib/auth";
 import { getAccount, refundKeywordCharge } from "@/lib/billing";
 import { captureSnapshot } from "@/lib/capture";
 import { CREDIT_COSTS, isPlanActive, keepTrackingLimit } from "@/lib/plans";
 import { nextCaptureAt } from "@/lib/schedule";
+import { FIRST_CAPTURE_LINKS_BUDGET_MS, finishLinksInBackground } from "@/lib/stored-links";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { publicEnv } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
@@ -203,6 +205,7 @@ export async function retryFirstCapture(trackerId: string): Promise<TrackerActio
 
   try {
     await captureSnapshot(trackerId, { dayNumber: 1 });
+    after(() => finishLinksInBackground(trackerId, FIRST_CAPTURE_LINKS_BUDGET_MS));
   } catch (err) {
     console.error("day-1 retry failed", trackerId, err instanceof Error ? err.message : err);
     revalidateTracker(trackerId);

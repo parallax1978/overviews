@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import {
@@ -16,6 +17,7 @@ import { captureSnapshot } from "@/lib/capture";
 import { loadOwnKeysStatus } from "@/lib/own-keys";
 import { CREDIT_COSTS, isPlanActive, OWN_KEYS_LIMITS } from "@/lib/plans";
 import { nextCaptureAt } from "@/lib/schedule";
+import { FIRST_CAPTURE_LINKS_BUDGET_MS, finishLinksInBackground } from "@/lib/stored-links";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { DEFAULT_DAYS_TARGET, LANGUAGES, LOCATIONS, type Tracker } from "@/lib/types";
 import { normalizeDomain } from "@/lib/utils";
@@ -194,6 +196,8 @@ export async function createTrackerAction(
 
   try {
     await captureSnapshot(trackerId, { dayNumber: 1 });
+    // Google limits how fast its redirect links can be resolved: finish them while the page loads.
+    after(() => finishLinksInBackground(trackerId, FIRST_CAPTURE_LINKS_BUDGET_MS));
   } catch (err) {
     // captureSnapshot already set status "error" and last_error on the tracker;
     // the keyword page shows the problem and offers a retry.

@@ -14,6 +14,7 @@ import { Chip } from "@/components/ui/chip";
 import { isDraftWriting, isReportStale, recoverStaleAnalysis } from "@/lib/analyze";
 import { ReportAutoStart } from "@/components/app/report-auto-start";
 import { aggregateCitations, countTotals } from "@/lib/citations";
+import { finishingLinks } from "@/lib/stored-links";
 import { createClient } from "@/lib/supabase/server";
 import { LANGUAGES, type Analysis, type Draft, type DraftMode, type Snapshot, type Tracker } from "@/lib/types";
 import { Tabs, resolveTab } from "./tabs";
@@ -153,6 +154,8 @@ export default async function TrackerPage({ params, searchParams }: PageProps) {
   const ownKeys = tracker.billing_source === "own_keys";
   const staffPlan = (accountRes.data as { plan?: string } | null)?.plan === "staff";
   const chargesCredits = !ownKeys && !staffPlan;
+  // The last of a new capture's citation links are still being looked up: they fill in by themselves.
+  const linksPending = finishingLinks(snapshots);
   const languageName = LANGUAGES.find((l) => l.code === tracker.language_code)?.name ?? tracker.language_code;
   const deviceName = tracker.device === "mobile" ? "Mobile" : "Desktop";
 
@@ -160,6 +163,7 @@ export default async function TrackerPage({ params, searchParams }: PageProps) {
     <div>
       {analyzing ? <AutoRefresh intervalMs={4000} /> : null}
       {draftWriting && !analyzing ? <AutoRefresh intervalMs={5000} /> : null}
+      {linksPending && !analyzing && !draftWriting ? <AutoRefresh intervalMs={5000} /> : null}
       {needsDraft && activeTab !== "draft" ? (
         <DraftAutoStart trackerId={tracker.id} analysisId={report.id} silent />
       ) : null}

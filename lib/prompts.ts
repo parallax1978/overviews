@@ -12,6 +12,7 @@ import type {
   OverviewReference,
   PageBlueprint,
 } from "@/lib/types";
+import { citationSite } from "@/lib/google-links";
 import { pluralize } from "@/lib/utils";
 
 /**
@@ -211,7 +212,7 @@ function clean(text: string | null | undefined): string {
 function renderReferences(refs: OverviewReference[]): string {
   if (!refs.length) return "Citations: none";
   const lines = refs.map((ref, i) => {
-    const parts = [`url: ${ref.url}`, `domain: ${ref.domain}`];
+    const parts = [`url: ${ref.url}`, `domain: ${citationSite(ref)}`];
     if (ref.title) parts.push(`title: ${clean(ref.title)}`);
     if (ref.snippet) parts.push(`snippet: ${clean(ref.snippet)}`);
     return `${i + 1}. ${parts.join(" | ")}`;

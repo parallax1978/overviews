@@ -22,6 +22,7 @@ import { dataforseoCredentialsFor } from "@/lib/own-keys";
 import { normalizeAiOverview } from "@/lib/overview";
 import { isPlanActive, keepTrackingLimit, NO_OVERVIEW_REFUND } from "@/lib/plans";
 import { isCaptureDue, nextCaptureAt } from "@/lib/schedule";
+import { linkLookupLog, resolveStoredLinks } from "@/lib/stored-links";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { SAMPLES_PER_DAY, type Account, type Snapshot, type Tracker, type TrackerStatus } from "@/lib/types";
 import { domainMatches } from "@/lib/utils";
@@ -46,6 +47,11 @@ const DRAFT_START_BUDGET_MS = 300_000;
 const PENDING_REPORTS_PER_RUN = 1;
 /** Stuck "analyzing" trackers to check per run; each check is a few quick queries. */
 const STUCK_ANALYSES_PER_RUN = 50;
+/** Time a capture itself spends resolving a sample's redirect links; lib/stored-links.ts finishes the rest. */
+const INLINE_LINKS_BUDGET_MS = 4_000;
+/** The daily job ends by finishing those links: at most this long, and never past the function's safe time. */
+const FINISH_LINKS_BUDGET_MS = 240_000;
+const RUN_SAFE_MS = 740_000;
 
 export interface CaptureRunSummary {
   /** Trackers that were stuck in "analyzing" from a stopped run and were put back to a resting state. */
@@ -58,6 +64,8 @@ export interface CaptureRunSummary {
   skipped: string[];
   /** Keywords whose credits came back because no AI Overview appeared in their whole study. */
   refunded: string[];
+  /** Google redirect links finished after the captures, of those still open (null when that step failed). */
+  links: { found: number; resolved: number } | null;
 }
 
 export { isCaptureDue, nextCaptureAt };
@@ -147,6 +155,7 @@ export async function runDueCaptures(opts?: {
     analysisFailed: [],
     skipped: [],
     refunded: [],
+    links: null,
   };
   const startedAt = Date.now();
   const elapsed = () => Date.now() - startedAt;
@@ -267,6 +276,15 @@ export async function runDueCaptures(opts?: {
       const reason = err instanceof BillingError ? `skipped: ${err.message}` : shortErrorMessage(err);
       summary.analysisFailed.push({ trackerId, error: reason });
     }
+  }
+
+  // Last, with the time that is left: the redirect links Google wouldn't resolve during the captures.
+  try {
+    const budgetMs = Math.min(FINISH_LINKS_BUDGET_MS, RUN_SAFE_MS - elapsed());
+    const { found, resolved } = budgetMs > 0 ? await resolveStoredLinks({ budgetMs }) : { found: 0, resolved: 0 };
+    summary.links = { found, resolved };
+  } catch (err) {
+    console.error("finishing links failed:", shortErrorMessage(err));
   }
 
   return summary;
@@ -521,20 +539,8 @@ async function storeSample(
   const overview = normalizeAiOverview(result.aiOverviewItem);
   // Google cites some sources through its own redirect links: store the pages they lead to.
   const startedAt = Date.now();
-  const links = await resolveOverviewLinks(overview);
-  if (links.found > 0) {
-    await logApiCall(admin, {
-      tracker_id: tracker.id,
-      provider: "google",
-      endpoint: "goto-redirect",
-      status: links.resolved === links.found ? 200 : null,
-      cost_usd: 0,
-      duration_ms: Date.now() - startedAt,
-      error: links.resolved < links.found ? `resolved ${links.resolved} of ${links.found} redirect links` : null,
-      billing_source: tracker.billing_source ?? "platform",
-      user_id: tracker.user_id ?? null,
-    });
-  }
+  const links = await resolveOverviewLinks(overview, INLINE_LINKS_BUDGET_MS);
+  if (links.found > 0) await logApiCall(admin, linkLookupLog(links, tracker, Date.now() - startedAt));
 
   const { data: inserted, error: insertError } = await admin
     .from("snapshots")
@@ -548,6 +554,7 @@ async function storeSample(
       overview_markdown: links.markdown,
       references: links.references,
       inline_links: links.inlineLinks,
+      links_unresolved: links.found - links.resolved,
       raw: result.raw,
       content_hash: overview.contentHash,
       diff: null,
