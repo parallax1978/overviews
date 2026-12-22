@@ -252,6 +252,12 @@ describe("draft prompts", () => {
     expect(placeholders).toContain("[ADD YOUR DATA: ...]");
   });
 
+  it("gives the writer today's date, so it never guesses when something was checked", () => {
+    expect(buildDraftUserPrompt(base, new Date("2026-12-22T18:00:00Z"))).toContain("Today's date: December 22, 2026.");
+    // Already the 23rd in UTC, still the evening of the 22nd in the US.
+    expect(buildDraftUserPrompt(base, new Date("2026-12-23T01:00:00Z"))).toContain("Today's date: December 22, 2026.");
+  });
+
   it("asks for no placeholder anywhere in a researched draft, even in the brand policy", () => {
     // Under "avoid" with no site, the placeholders prompt leaves room for the author's own offer; the researched one must not.
     expect(buildDraftUserPrompt({ ...base, mode: "placeholders" })).toContain(

@@ -382,10 +382,16 @@ function renderCitationResearch(items: CitationResearchItem[]): string {
     .join("\n");
 }
 
+/** "December 22, 2026". Pacific time, so an evening in the US never reads as tomorrow. */
+function writtenDate(date: Date): string {
+  return date.toLocaleDateString("en-US", { dateStyle: "long", timeZone: "America/Los_Angeles" });
+}
+
 /** Render the user message for the draft call: blueprint, stable core, patterns, research, edge, notes. */
-export function buildDraftUserPrompt(input: DraftInput): string {
+export function buildDraftUserPrompt(input: DraftInput, now = new Date()): string {
   const parts: string[] = [
     `Search to win: "${input.keyword}"`,
+    `Today's date: ${writtenDate(now)}. When the page says it was updated, or that something was checked, use this date.`,
     "",
     "## Draft mode",
     DRAFT_MODE_SUMMARY[input.mode],
